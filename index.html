@@ -160,6 +160,22 @@
   .code-stag{background:#fff6d6;border:1px solid #f0d77a;border-radius:8px;padding:4px 10px;font-size:13px}
   .code-stag b{font-family:ui-monospace,Consolas,monospace;font-size:15px;letter-spacing:2px}
   .code-saisie{font-family:ui-monospace,Consolas,monospace;font-size:28px;letter-spacing:12px;text-align:center}
+  .diapo{background:#fff;border:1px solid var(--bord);border-radius:14px;padding:28px;min-height:300px;display:flex;flex-direction:column}
+  .diapo h3{margin:0 0 14px;font-size:22px}
+  .diapo .corps{flex:1;font-size:16px;line-height:1.6;white-space:pre-line}
+  .diapo .pied{display:flex;align-items:center;gap:10px;margin-top:18px}
+  .points{display:flex;gap:5px;flex-wrap:wrap}
+  .points i{width:9px;height:9px;border-radius:50%;background:#dfe2e8}
+  .points i.on{background:var(--rouge,#c1121f)}
+  .question{background:#fff;border:1px solid var(--bord);border-radius:12px;padding:16px 18px;margin-bottom:12px}
+  .question .q{font-weight:600;margin-bottom:10px}
+  .question label{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:8px;cursor:pointer}
+  .question label:hover{background:#f7f7f9}
+  .question input{width:auto;margin:0}
+  .score{font-size:44px;font-weight:800;margin:6px 0}
+  .module-ligne{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid #f0f1f4}
+  .module-ligne:last-child{border-bottom:0}
+  .module-ligne .t{flex:1}
 </style>
 </head>
 <body>
@@ -194,6 +210,28 @@ const FORMATIONS = [["fmg","FMG — Formation militaire générale"],["inc","INC
 const PERMIS = [["vl","Permis VL"],["echelle","Permis échelle"],["pl","Permis poids lourd"]];
 const GRADE_ENTREE = "Sapeur 2CL", GRADE_FI = "Sapeur 1CL";
 const GRADES = ["Élève sapeur","Sapeur 2CL","Sapeur 1CL","Caporal","Caporal-chef","Sergent","Sergent-chef","Adjudant","Adjudant-chef","Major","Lieutenant","Capitaine","Commandant","Lieutenant-colonel","Colonel"];
+
+/* ---------- E-learning : modules théoriques ----------
+   Les questions sont publiques, les bonnes réponses (collection "corrections") ne sont
+   lisibles que par l'encadrement : c'est Firebase qui corrige la copie (voir firestore.rules). */
+const MAX_QUESTIONS = 30;
+const MODULES_DE_BASE = [{
+  id:"test", titre:"Module test — Découverte", ordre:0, actif:true, seuil:3, essaisMax:3,
+  description:"Module d'essai pour découvrir le fonctionnement : un cours puis un QCM de 4 questions.",
+  diapos:[
+    { titre:"Bienvenue", texte:"Bienvenue dans ta formation théorique à la BSPP de Grand Paris RP.\n\nChaque module se déroule en deux temps :\n• un cours à lire, diapositive par diapositive ;\n• un QCM pour valider tes connaissances.\n\nLa partie pratique se fait ensuite en jeu avec tes formateurs." },
+    { titre:"La BSPP", texte:"La Brigade de sapeurs-pompiers de Paris est une unité militaire.\n\nPour le jeu, ta caserne d'affectation par défaut est le CS Ménilmontant (12e compagnie).\n\nLe numéro d'appel des sapeurs-pompiers est le 18." },
+    { titre:"Ton parcours", texte:"1. Recrutement (CV, permis, carte d'identité, casier judiciaire)\n2. Formation initiale : FMG, puis INC (incendie) et SAV (secours à victime)\n3. FI validée → passage Sapeur 1re classe\n4. Permis : VL, échelle, poids lourd" },
+    { titre:"Le QCM", texte:"• Tu as 3 essais par module.\n• Il faut 3 bonnes réponses sur 4 pour réussir.\n• Les bonnes réponses ne sont jamais affichées : relis bien le cours avant de te lancer.\n\nBonne chance !" },
+  ],
+  questions:[
+    { q:"Quel numéro appelle-t-on pour joindre les sapeurs-pompiers ?", choix:["15","17","18","112 uniquement"] },
+    { q:"Que signifie BSPP ?", choix:["Bataillon de secours de Paris-Périphérie","Brigade de sapeurs-pompiers de Paris","Brigade spéciale de protection de Paris","Bureau des sapeurs-pompiers professionnels"] },
+    { q:"Quelle est ta caserne d'affectation par défaut ?", choix:["CS Ménilmontant","CS Champerret","CS Masséna","CS Saint-Denis"] },
+    { q:"Quels modules composent la formation initiale ?", choix:["FMG, INC et SAV","VL, échelle et poids lourd","INC et SAV uniquement","FMG uniquement"] },
+  ],
+}];
+const CORRECTIONS_DE_BASE = { test:[2, 1, 0, 0] };
 
 /* ---------- Droits (les mêmes sont imposés par firestore.rules) ---------- */
 const CLES_MODIFIABLES = {
@@ -324,6 +362,29 @@ function backendDemo(){
     },
     async listerAnnuaire(){ return Object.entries(pub.annuaire).map(([id, v]) => ({ id, ...v })); },
     async lireStagiaire(id, code){ return pub.stagiaires[`${id}_${code}`] || null; },
+    // E-learning (démo : tout reste dans ce navigateur)
+    async listerModules(){ return Object.entries(pub.modules || {}).map(([id, v]) => ({ id, ...v })); },
+    async installerModules(mods, corr){
+      pub.modules = pub.modules || {}; const c = lire("bspp_gprp_v2_corr", {});
+      for (const m of mods){ const { id, ...d } = m; pub.modules[id] = d; c[id] = corr[id]; }
+      sauverP(); ecrire("bspp_gprp_v2_corr", c);
+    },
+    async lireEssais(recrue, code, module, max){
+      const r = []; for (let n = 0; n < max; n++){ const c = (pub.copies || {})[`${recrue}_${code}_${module}_${n}`]; if (!c) break; r.push(c); } return r;
+    },
+    async envoyerCopie(c, seuil){
+      pub.copies = pub.copies || {};
+      const cle = `${c.recrue}_${c.code}_${c.module}_${c.essai}`;
+      if (pub.copies[cle]) throw new Error("Cet essai a déjà été envoyé.");
+      const corr = lire("bspp_gprp_v2_corr", {})[c.module] || [];
+      const score = c.reponses.filter((r, i) => r === corr[i]).length;
+      pub.copies[cle] = { ...c, score, reussi:score >= seuil, date:new Date().toISOString() }; sauverP();
+      return { score, reussi:score >= seuil };
+    },
+    async lireCorrection(id){ return lire("bspp_gprp_v2_corr", {})[id] || []; },
+    async supprimerModule(id){ delete (pub.modules || {})[id]; sauverP(); const c = lire("bspp_gprp_v2_corr", {}); delete c[id]; ecrire("bspp_gprp_v2_corr", c); },
+    async copiesDeRecrue(recrue){ return Object.entries(pub.copies || {}).filter(([, v]) => v.recrue === recrue).map(([id, v]) => ({ id, ...v })); },
+    async supprimerCopies(ids){ ids.forEach(id => delete pub.copies[id]); sauverP(); },
     async reinitialiserMdp(id, provisoire){
       const u = comptes.find(x => x.id === id); if (!u) throw new Error("Compte introuvable.");
       u.pwd = provisoire; u.mdpProvisoire = true; sauver(); return id;
@@ -417,6 +478,7 @@ async function backendFirebase(cfg){
       lot.delete(F.doc(db, "journaux", id));
       lot.delete(F.doc(db, "annuaire", id));
       if (u.codeFormation) lot.delete(F.doc(db, "stagiaires", `${id}_${u.codeFormation}`));
+      try { (await F.getDocs(F.query(F.collection(db, "copies"), F.where("recrue", "==", id)))).docs.forEach(d => lot.delete(d.ref)); } catch {}
       if (u.identifiant){
         const m = await F.getDoc(F.doc(db, "identifiants", u.identifiant));
         if (m.exists() && m.data().uid === id) lot.delete(F.doc(db, "identifiants", u.identifiant));
@@ -435,6 +497,32 @@ async function backendFirebase(cfg){
     }),
     listerAnnuaire: () => essayer(async () => (await F.getDocs(F.collection(db, "annuaire"))).docs.map(d => ({ id:d.id, ...d.data() }))),
     lireStagiaire: (id, code) => essayer(async () => { const s = await F.getDoc(F.doc(db, "stagiaires", `${id}_${code}`)); return s.exists() ? s.data() : null; }),
+    // ---- E-learning ----
+    listerModules: () => essayer(async () => (await F.getDocs(F.collection(db, "modules"))).docs.map(d => ({ id:d.id, ...d.data() }))),
+    installerModules: (mods, corr) => essayer(async () => {
+      const lot = F.writeBatch(db);
+      for (const m of mods){ const { id, ...d } = m; lot.set(F.doc(db, "modules", id), d); lot.set(F.doc(db, "corrections", id), { reponses:corr[id] }); }
+      await lot.commit();
+    }),
+    lireEssais: (recrue, code, module, max) => essayer(async () => {
+      const r = [];
+      for (let n = 0; n < max; n++){ const s = await F.getDoc(F.doc(db, "copies", `${recrue}_${code}_${module}_${n}`)); if (!s.exists()) break; r.push(s.data()); }
+      return r;
+    }),
+    // Le navigateur ne connaît pas les bonnes réponses : il propose chaque note possible et
+    // seule celle que les règles Firebase recalculent est acceptée. L'essai est alors consommé.
+    envoyerCopie: (c, seuil) => essayer(async () => {
+      const ref = F.doc(db, "copies", `${c.recrue}_${c.code}_${c.module}_${c.essai}`);
+      const res = await Promise.all(Array.from({ length:c.reponses.length + 1 }, (_, n) =>
+        F.setDoc(ref, { ...c, score:n, reussi:n >= seuil, date:F.serverTimestamp() }).then(() => n, () => null)));
+      const ok = res.filter(n => n !== null);
+      if (!ok.length) throw new Error("Copie refusée : plus d'essai disponible, ou ton code a changé. Recharge la page.");
+      return { score:ok[0], reussi:ok[0] >= seuil };
+    }),
+    lireCorrection: id => essayer(async () => { const s = await F.getDoc(F.doc(db, "corrections", id)); return s.exists() ? (s.data().reponses || []) : []; }),
+    supprimerModule: id => essayer(async () => { const lot = F.writeBatch(db); lot.delete(F.doc(db, "modules", id)); lot.delete(F.doc(db, "corrections", id)); await lot.commit(); }),
+    copiesDeRecrue: recrue => essayer(async () => (await F.getDocs(F.query(F.collection(db, "copies"), F.where("recrue", "==", recrue)))).docs.map(d => ({ id:d.id, ...d.data() }))),
+    supprimerCopies: ids => essayer(async () => { const lot = F.writeBatch(db); ids.forEach(id => lot.delete(F.doc(db, "copies", id))); await lot.commit(); }),
     changerMonMdp: nouveau => essayer(async () => {
       const u = auth.currentUser; if (!u) throw new Error("Session expirée, reconnecte-toi.");
       try { await A.updatePassword(u, nouveau); }
@@ -469,7 +557,7 @@ async function backendFirebase(cfg){
    ===================================================================== */
 const $app = document.getElementById("app");
 let B = null, moi = null, comptes = [];
-let onglet = "suivi";                         // suivi | comptes
+let onglet = "suivi";                         // suivi | comptes | formations
 let filtre = { etape:"", q:"", role:"" };
 let fiche = null;                             // { id, origine, brouillon, journal, modifie, msg }
 
@@ -537,6 +625,7 @@ function entete(){
   const ong = estStaff(moi.role) ? `<nav class="onglets">
       <button data-onglet="suivi" class="${onglet === "suivi" ? "on" : ""}">Suivi des recrues</button>
       ${rolesCreables(moi.role).length || estAdmin(moi.role) ? `<button data-onglet="comptes" class="${onglet === "comptes" ? "on" : ""}">Comptes</button>` : ""}
+      ${estAdmin(moi.role) ? `<button data-onglet="formations" class="${onglet === "formations" ? "on" : ""}">Formations</button>` : ""}
     </nav>` : "";
   return `
   ${B.mode === "demo" ? `<div class="demo">Mode démo : les données sont enregistrées uniquement dans ce navigateur. Branche Firebase pour la vraie version (voir README).</div>` : ""}
@@ -554,7 +643,7 @@ function brancherEntete(){
   document.getElementById("b-deco").onclick = async () => { await B.deconnexion(); moi = null; fiche = null; onglet = "suivi"; filtre = { etape:"", q:"", role:"" }; vueConnexion(); };
   document.querySelectorAll("[data-onglet]").forEach(b => b.onclick = () => {
     if (fiche?.modifie && !confirmerQuitter(b)) return;
-    onglet = b.dataset.onglet; fiche = null; afficher();
+    onglet = b.dataset.onglet; fiche = null; edition = null; afficher();
   });
 }
 function confirmerQuitter(btn){
@@ -604,6 +693,8 @@ async function accueil(){
 async function recharger(){
   try { comptes = (await B.listerComptes()).filter(c => !c.remplacePar).map(normaliser); afficher(); }
   catch (e) { document.querySelector("main").innerHTML = `<div class="erreur">${esc(e.message)}</div>`; return; }
+  // Premier passage d'un responsable : on installe le module test.
+  if (estAdmin(moi.role)) try { if (!(await B.listerModules()).length) await B.installerModules(MODULES_DE_BASE, CORRECTIONS_DE_BASE); } catch (e) { console.warn("Modules", e); }
   // Recrues créées avant l'espace stagiaires : on leur donne un code et on les publie.
   if (!peutModifierCle(moi.role, "codeFormation")) return;
   for (const c of comptes.filter(c => c.role === "recrue" && c.actif && !c.codeFormation)){
@@ -628,7 +719,7 @@ async function publierRecrue(s, ancienCode = null){
 }
 function afficher(){
   if (fiche) return vueFiche();
-  onglet === "comptes" ? vueComptes() : vueSuivi();
+  onglet === "comptes" ? vueComptes() : onglet === "formations" ? vueFormations() : vueSuivi();
 }
 
 /* ---------- Onglet SUIVI ---------- */
@@ -771,7 +862,13 @@ function vueFiche(){
       </div>
 
       <div class="carte sec plein">
-        <h3><span class="num">4</span> Journal de suivi</h3>
+        <h3><span class="num">4</span> Théorie en ligne</h3>
+        <div class="sous">Résultats des QCM passés par la recrue dans l'espace stagiaires</div>
+        <div id="theorie-staff" style="margin-top:8px"><div class="sous">Chargement…</div></div>
+      </div>
+
+      <div class="carte sec plein">
+        <h3><span class="num">5</span> Journal de suivi</h3>
         <div class="sous">Visible uniquement par l'encadrement · enregistré dès l'ajout</div>
         <div class="ajout">
           <input id="note-date" type="date" value="${auj()}" style="max-width:160px">
@@ -794,6 +891,31 @@ function vueFiche(){
   brancherEntete();
   majEtat();
   brancherFiche();
+  theorieStaff();
+}
+async function theorieStaff(){
+  const el = document.getElementById("theorie-staff"); if (!el) return;
+  const id = fiche.id;
+  try {
+    const [mods, copies] = await Promise.all([B.listerModules(), B.copiesDeRecrue(id)]);
+    if (!fiche || fiche.id !== id) return;
+    const liste = mods.filter(m => m.actif !== false).sort((a, b) => (a.ordre ?? 0) - (b.ordre ?? 0));
+    if (!liste.length){ el.innerHTML = `<div class="sous">Aucun module en ligne.</div>`; return; }
+    el.innerHTML = liste.map(m => {
+      const cs = copies.filter(c => c.module === m.id).sort((a, b) => a.essai - b.essai);
+      const reussi = cs.some(c => c.reussi);
+      return `<div class="module-ligne"><div class="t"><b>${esc(m.titre)}</b>
+        <div class="sous">${cs.length ? cs.map(c => `Essai ${c.essai + 1} : ${c.score}/${c.total} ${c.reussi ? "✓" : "✗"}`).join(" · ") : "Pas encore passé"}</div></div>
+        ${reussi ? `<span class="badge e-complet">Réussi</span>` : cs.length >= (m.essaisMax || 3) ? `<span class="badge e-sortie">Essais épuisés</span>` : ""}
+        ${cs.length && estAdmin(moi.role) ? `<button class="btn sec petit" data-raz="${esc(m.id)}">Redonner les essais</button>` : ""}</div>`;
+    }).join("");
+    el.querySelectorAll("[data-raz]").forEach(b => b.onclick = async () => {
+      if (!b.dataset.ok){ b.dataset.ok = "1"; b.textContent = "Confirmer ?"; return; }
+      b.disabled = true;
+      try { await B.supprimerCopies(copies.filter(c => c.module === b.dataset.raz).map(c => c.id)); theorieStaff(); }
+      catch (e) { el.insertAdjacentHTML("beforeend", `<div class="erreur">${esc(e.message)}</div>`); }
+    });
+  } catch (e) { el.innerHTML = `<div class="erreur">${esc(e.message)}</div>`; }
 }
 
 function majEtat(){
@@ -932,6 +1054,145 @@ function remplirComptes(){
       ${resp ? `<td><button class="btn sec petit" data-modif="${esc(c.id)}">Modifier</button></td>` : ""}
     </tr>`).join("");
   corps.querySelectorAll("[data-modif]").forEach(b => b.onclick = () => fenetreCompte(comptes.find(c => c.id === b.dataset.modif)));
+}
+
+/* ---------- Onglet FORMATIONS (responsable / commandement) ---------- */
+let edition = null;   // { id, m, rep, nouveau }
+async function vueFormations(){
+  if (edition) return vueEditeurModule();
+  $app.innerHTML = entete() + `<main><div class="vide">Chargement…</div></main>`; brancherEntete();
+  let mods = [];
+  try { mods = (await B.listerModules()).sort((a, b) => (a.ordre ?? 0) - (b.ordre ?? 0)); }
+  catch (e) { document.querySelector("main").innerHTML = `<div class="erreur">${esc(e.message)}</div>`; return; }
+  if (onglet !== "formations" || edition) return;
+  $app.innerHTML = entete() + `
+  <main>
+    <div class="barre"><h2>Formations théoriques</h2><div class="esp"></div>
+      <button class="btn sec" id="b-lien-stag">Copier le lien stagiaires</button>
+      <button class="btn" id="b-nouv-mod">+ Nouveau module</button></div>
+    <p class="sous" style="margin-top:-6px">Chaque module = un cours en diapositives + un QCM. Les bonnes réponses sont stockées à part et ne sont jamais envoyées aux stagiaires.</p>
+    <div class="carte">
+      ${mods.length ? mods.map(m => `<div class="module-ligne"><div class="t"><b>${esc(m.titre)}</b>
+        <div class="sous">${m.diapos.length} diapositive${m.diapos.length > 1 ? "s" : ""} · ${m.questions.length} questions · ${m.seuil}/${m.questions.length} pour réussir · ${m.essaisMax} essais${m.actif === false ? " · <b>masqué</b>" : ""}</div></div>
+        <button class="btn sec petit" data-edit="${esc(m.id)}">Modifier</button></div>`).join("") : `<div class="vide">Aucun module.</div>`}
+    </div>
+  </main>`;
+  brancherEntete();
+  document.getElementById("b-lien-stag").onclick = async e => { try { await navigator.clipboard.writeText(lienStagiaires()); e.target.textContent = "Lien copié ✓"; } catch { e.target.textContent = lienStagiaires(); } };
+  document.getElementById("b-nouv-mod").onclick = () => {
+    edition = { id:null, nouveau:true, rep:[0], m:{ titre:"", description:"", ordre:mods.length, actif:true, seuil:1, essaisMax:3,
+      diapos:[{ titre:"", texte:"" }], questions:[{ q:"", choix:["", "", "", ""] }] } };
+    vueEditeurModule();
+  };
+  $app.querySelectorAll("[data-edit]").forEach(b => b.onclick = async () => {
+    const m = mods.find(x => x.id === b.dataset.edit); b.disabled = true;
+    try { const rep = await B.lireCorrection(m.id); const { id, ...d } = m; edition = { id, m:clone(d), rep:[...rep], nouveau:false }; vueEditeurModule(); }
+    catch (e) { b.disabled = false; alert(e.message); }
+  });
+}
+function vueEditeurModule(msg = ""){
+  const { m, rep } = edition;
+  $app.innerHTML = entete() + `
+  <main>
+    <div class="entete-fiche"><button class="btn sec petit" id="b-ret-mod">← Formations</button><h2>${edition.nouveau ? "Nouveau module" : esc(m.titre)}</h2></div>
+    <div class="sections">
+      <div class="carte sec plein">
+        <h3><span class="num">1</span> Réglages</h3>
+        <div class="g4">
+          <div style="grid-column:span 2"><label class="l">Titre</label><input data-m="titre" value="${esc(m.titre)}" placeholder="ex. SAV — Secours à victime"></div>
+          <div><label class="l">Ordre d'affichage</label><input data-m="ordre" type="number" value="${esc(m.ordre)}"></div>
+          <div><label class="l">Visible des stagiaires</label><select data-m="actif"><option value="1" ${m.actif !== false ? "selected" : ""}>Oui</option><option value="0" ${m.actif === false ? "selected" : ""}>Non (masqué)</option></select></div>
+          <div style="grid-column:span 2"><label class="l">Description courte</label><input data-m="description" value="${esc(m.description)}"></div>
+          <div><label class="l">Bonnes réponses pour réussir</label><input data-m="seuil" type="number" min="1" value="${esc(m.seuil)}"></div>
+          <div><label class="l">Nombre d'essais</label><input data-m="essaisMax" type="number" min="1" max="10" value="${esc(m.essaisMax)}"></div>
+        </div>
+      </div>
+      <div class="carte sec plein">
+        <h3><span class="num">2</span> Cours (diapositives)</h3>
+        ${m.diapos.map((d, i) => `<div class="question"><div class="barre" style="margin:0 0 8px"><b>Diapositive ${i + 1}</b><div class="esp"></div>
+            ${i ? `<button class="lien" data-dmonte="${i}">↑</button>` : ""}<button class="lien" data-dsuppr="${i}">✕ Retirer</button></div>
+          <input data-d="${i}.titre" value="${esc(d.titre)}" placeholder="Titre de la diapositive">
+          <textarea data-d="${i}.texte" rows="5" placeholder="Contenu (retours à la ligne conservés)" style="width:100%;margin-top:6px">${esc(d.texte)}</textarea></div>`).join("")}
+        <button class="btn sec" id="b-add-d">+ Diapositive</button>
+      </div>
+      <div class="carte sec plein">
+        <h3><span class="num">3</span> QCM</h3>
+        <div class="sous">Coche la bonne réponse de chaque question (${MAX_QUESTIONS} questions max). Les stagiaires voient les réponses dans un ordre mélangé.</div>
+        ${m.questions.map((q, i) => `<div class="question"><div class="barre" style="margin:0 0 8px"><b>Question ${i + 1}</b><div class="esp"></div><button class="lien" data-qsuppr="${i}">✕ Retirer</button></div>
+          <input data-q="${i}" value="${esc(q.q)}" placeholder="Intitulé de la question">
+          ${q.choix.map((c, k) => `<label style="cursor:default"><input type="radio" name="bonne${i}" data-bonne="${i}.${k}" ${rep[i] === k ? "checked" : ""} aria-label="Bonne réponse">
+            <input data-c="${i}.${k}" value="${esc(c)}" placeholder="Réponse ${k + 1}" style="flex:1">${q.choix.length > 2 ? `<button class="lien" data-csuppr="${i}.${k}">✕</button>` : ""}</label>`).join("")}
+          ${q.choix.length < 6 ? `<button class="lien" data-cadd="${i}">+ réponse</button>` : ""}</div>`).join("")}
+        ${m.questions.length < MAX_QUESTIONS ? `<button class="btn sec" id="b-add-q">+ Question</button>` : ""}
+      </div>
+      <div class="carte sec plein">
+        <h3><span class="num">4</span> Importer</h3>
+        <div class="sous">Colle ici un module au format JSON (fourni par Claude) pour remplir tout le formulaire d'un coup.</div>
+        <textarea id="import" rows="3" style="width:100%;margin-top:8px" placeholder='{"titre":"…","diapos":[…],"questions":[{"q":"…","choix":["…"],"bonne":0}]}'></textarea>
+        <button class="btn sec" id="b-import" style="margin-top:8px">Importer</button>
+      </div>
+    </div>
+    <div id="msg-mod">${msg}</div>
+    <div class="barre-sauver">
+      <button class="btn" id="b-save-mod">Enregistrer le module</button>
+      ${edition.nouveau ? "" : `<button class="btn danger" id="b-del-mod">Supprimer le module</button>`}
+    </div>
+  </main>`;
+  brancherEntete();
+  const lireForm = () => {
+    $app.querySelectorAll("[data-m]").forEach(el => { const k = el.dataset.m; m[k] = k === "actif" ? el.value === "1" : ["ordre","seuil","essaisMax"].includes(k) ? Number(el.value) : el.value; });
+    $app.querySelectorAll("[data-d]").forEach(el => { const [i, k] = el.dataset.d.split("."); m.diapos[i][k] = el.value; });
+    $app.querySelectorAll("[data-q]").forEach(el => { m.questions[el.dataset.q].q = el.value; });
+    $app.querySelectorAll("[data-c]").forEach(el => { const [i, k] = el.dataset.c.split(".").map(Number); m.questions[i].choix[k] = el.value; });
+    $app.querySelectorAll("[data-bonne]:checked").forEach(el => { const [i, k] = el.dataset.bonne.split(".").map(Number); rep[i] = k; });
+  };
+  const refaire = () => { lireForm(); vueEditeurModule(); };
+  const on = (sel, f) => $app.querySelectorAll(sel).forEach(b => b.onclick = e => { e.preventDefault(); lireForm(); f(b); vueEditeurModule(); });
+  document.getElementById("b-ret-mod").onclick = () => { edition = null; vueFormations(); };
+  on("#b-add-d", () => m.diapos.push({ titre:"", texte:"" }));
+  on("[data-dsuppr]", b => m.diapos.splice(Number(b.dataset.dsuppr), 1));
+  on("[data-dmonte]", b => { const i = Number(b.dataset.dmonte); [m.diapos[i - 1], m.diapos[i]] = [m.diapos[i], m.diapos[i - 1]]; });
+  on("#b-add-q", () => { m.questions.push({ q:"", choix:["", "", "", ""] }); rep.push(0); });
+  on("[data-qsuppr]", b => { const i = Number(b.dataset.qsuppr); m.questions.splice(i, 1); rep.splice(i, 1); });
+  on("[data-cadd]", b => m.questions[Number(b.dataset.cadd)].choix.push(""));
+  on("[data-csuppr]", b => { const [i, k] = b.dataset.csuppr.split(".").map(Number); m.questions[i].choix.splice(k, 1); if (rep[i] === k) rep[i] = 0; else if (rep[i] > k) rep[i]--; });
+  on("#b-import", () => {
+    try {
+      const j = JSON.parse(document.getElementById("import").value);
+      if (!Array.isArray(j.questions) || !Array.isArray(j.diapos)) throw new Error("Il manque « diapos » ou « questions ».");
+      Object.assign(m, { titre:j.titre ?? m.titre, description:j.description ?? m.description, seuil:j.seuil ?? Math.ceil(j.questions.length * 0.8),
+        essaisMax:j.essaisMax ?? m.essaisMax, ordre:j.ordre ?? m.ordre, diapos:j.diapos.map(d => ({ titre:String(d.titre || ""), texte:String(d.texte || "") })),
+        questions:j.questions.map(q => ({ q:String(q.q || ""), choix:(q.choix || []).map(String) })) });
+      edition.rep = j.questions.map(q => Number(q.bonne) || 0);
+      edition.importMsg = `<div class="ok">Module importé : vérifie puis enregistre.</div>`;
+    } catch (e) { edition.importMsg = `<div class="erreur">Import impossible : ${esc(e.message)}</div>`; }
+  });
+  if (edition.importMsg){ document.getElementById("msg-mod").innerHTML = edition.importMsg; delete edition.importMsg; }
+  document.getElementById("b-save-mod").onclick = async e => {
+    lireForm(); const r = edition.rep, el = document.getElementById("msg-mod");
+    const err = !m.titre.trim() ? "Donne un titre au module."
+      : !m.diapos.length ? "Ajoute au moins une diapositive."
+      : !m.questions.length ? "Ajoute au moins une question."
+      : m.questions.length > MAX_QUESTIONS ? `${MAX_QUESTIONS} questions maximum.`
+      : m.questions.some(q => !q.q.trim() || q.choix.length < 2 || q.choix.some(c => !c.trim())) ? "Chaque question doit avoir un intitulé et au moins 2 réponses remplies."
+      : r.some((k, i) => !(k >= 0 && k < m.questions[i].choix.length)) ? "Coche la bonne réponse de chaque question."
+      : !(m.seuil >= 1 && m.seuil <= m.questions.length) ? `Le nombre de bonnes réponses pour réussir doit être entre 1 et ${m.questions.length}.`
+      : !(m.essaisMax >= 1 && m.essaisMax <= 10) ? "Le nombre d'essais doit être entre 1 et 10." : "";
+    if (err){ el.innerHTML = `<div class="erreur">${esc(err)}</div>`; return; }
+    const id = edition.id || (normaliserId(m.titre).replace(/[._]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "module") + "-" + Date.now().toString(36).slice(-4);
+    e.target.disabled = true; e.target.textContent = "Enregistrement…";
+    try {
+      await B.installerModules([{ id, ...m, seuil:Math.round(m.seuil), essaisMax:Math.round(m.essaisMax), ordre:Number(m.ordre) || 0 }], { [id]:r.slice(0, m.questions.length) });
+      edition.id = id; edition.nouveau = false; vueEditeurModule(`<div class="ok">Module enregistré ✓</div>`);
+    } catch (x) { e.target.disabled = false; e.target.textContent = "Enregistrer le module"; el.innerHTML = `<div class="erreur">${esc(x.message)}</div>`; }
+  };
+  const bd = document.getElementById("b-del-mod");
+  if (bd) bd.onclick = async () => {
+    if (!bd.dataset.ok){ bd.dataset.ok = "1"; bd.textContent = "Confirmer la suppression du module ?"; return; }
+    bd.disabled = true;
+    try { await B.supprimerModule(edition.id); edition = null; vueFormations(); }
+    catch (x) { document.getElementById("msg-mod").innerHTML = `<div class="erreur">${esc(x.message)}</div>`; bd.disabled = false; }
+  };
 }
 
 /* ---------- Fenêtre création / modification de compte ---------- */
@@ -1191,10 +1452,107 @@ function fenetreCode(x){
         return msg.innerHTML = `<div class="erreur">Code incorrect.</div>`;
       }
       stag.essais = 0; fermer();
-      $app.innerHTML = enteteStag() + htmlProgression(normaliser(s), nomComplet(s), `<button class="btn sec petit" id="b-retour">← Liste</button>`);
-      document.getElementById("b-retour").onclick = () => vueStagiaires();
-      window.scrollTo(0, 0);
+      stag.session = { id:x.id, code, s };
+      vueEspaceStagiaire();
     } catch (e) { msg.innerHTML = `<div class="erreur">${esc(e.message)}</div>`; btn.disabled = false; }
+  };
+}
+
+/* ---------- Espace d'un stagiaire : progression + formations théoriques ---------- */
+function vueEspaceStagiaire(){
+  const { s } = stag.session;
+  const html = htmlProgression(normaliser(s), nomComplet(s), `<button class="btn sec petit" id="b-retour">← Liste</button>`);
+  const carte = `<div class="carte" style="margin-top:16px"><h3 style="margin:0">Formations théoriques</h3>
+    <div class="sous">Lis le cours puis passe le QCM. La pratique se fait ensuite en jeu avec tes formateurs.</div>
+    <div id="modules-stag" style="margin-top:6px"><div class="sous">Chargement…</div></div></div>`;
+  $app.innerHTML = enteteStag() + html.replace(/<\/main>\s*$/, carte + "</main>");
+  document.getElementById("b-retour").onclick = () => { stag.session = null; vueStagiaires(); };
+  window.scrollTo(0, 0);
+  chargerModulesStagiaire();
+}
+async function chargerModulesStagiaire(){
+  const el = document.getElementById("modules-stag"); const { id, code } = stag.session;
+  try {
+    const mods = (await B.listerModules()).filter(m => m.actif !== false).sort((a, b) => (a.ordre ?? 0) - (b.ordre ?? 0));
+    stag.modules = mods;
+    if (!mods.length){ el.innerHTML = `<div class="sous">Aucune formation en ligne pour le moment.</div>`; return; }
+    const essais = await Promise.all(mods.map(m => B.lireEssais(id, code, m.id, m.essaisMax || 3)));
+    el.innerHTML = mods.map((m, i) => {
+      const e = essais[i], max = m.essaisMax || 3, reussi = e.find(c => c.reussi), reste = max - e.length;
+      const etat = reussi ? `<span class="badge e-complet">Réussi · ${reussi.score}/${reussi.total}</span>`
+        : reste <= 0 ? `<span class="badge e-sortie">Échoué · contacte un formateur</span>`
+        : e.length ? `<span class="badge e-recrutement">Dernier essai ${e.at(-1).score}/${e.at(-1).total} · ${reste} essai${reste > 1 ? "s" : ""} restant${reste > 1 ? "s" : ""}</span>` : "";
+      return `<div class="module-ligne"><div class="t"><b>${esc(m.titre)}</b><div class="sous">${esc(m.description || "")} · ${m.questions.length} questions · ${m.seuil}/${m.questions.length} pour réussir</div></div>
+        ${etat}<button class="btn ${reussi || reste <= 0 ? "sec" : ""} petit" data-mod="${esc(m.id)}" data-essai="${e.length}" data-fini="${reussi || reste <= 0 ? 1 : ""}">${reussi || reste <= 0 ? "Revoir le cours" : e.length ? "Réessayer" : "Commencer"}</button></div>`;
+    }).join("");
+    el.querySelectorAll("[data-mod]").forEach(b => b.onclick = () => vueCours(mods.find(m => m.id === b.dataset.mod), b.dataset.fini ? null : Number(b.dataset.essai)));
+  } catch (e) { el.innerHTML = `<div class="erreur">${esc(e.message)}</div>`; }
+}
+
+/* Cours en diapositives (essai = null : relecture seule, sans QCM) */
+function vueCours(m, essai, i = 0){
+  const d = m.diapos[i], n = m.diapos.length, fin = i === n - 1;
+  $app.innerHTML = enteteStag() + `
+  <main>
+    <div class="entete-fiche"><button class="btn sec petit" id="b-quitter">← Mon espace</button><h2>${esc(m.titre)}</h2><div class="esp"></div><span class="sous">Cours · ${i + 1}/${n}</span></div>
+    <div class="diapo">
+      <h3>${esc(d.titre)}</h3>
+      <div class="corps">${esc(d.texte)}</div>
+      <div class="pied">
+        <button class="btn sec" id="b-prec" ${i === 0 ? "disabled" : ""}>← Précédent</button>
+        <div class="esp"></div><div class="points">${m.diapos.map((_, k) => `<i class="${k <= i ? "on" : ""}"></i>`).join("")}</div><div class="esp"></div>
+        ${fin ? (essai === null ? `<button class="btn sec" id="b-fin">Terminer</button>` : `<button class="btn" id="b-qcm">Passer le QCM →</button>`) : `<button class="btn" id="b-suiv">Suivant →</button>`}
+      </div>
+    </div>
+  </main>`;
+  window.scrollTo(0, 0);
+  document.getElementById("b-quitter").onclick = vueEspaceStagiaire;
+  const g = id => document.getElementById(id);
+  if (g("b-prec")) g("b-prec").onclick = () => vueCours(m, essai, i - 1);
+  if (g("b-suiv")) g("b-suiv").onclick = () => vueCours(m, essai, i + 1);
+  if (g("b-fin")) g("b-fin").onclick = vueEspaceStagiaire;
+  if (g("b-qcm")) g("b-qcm").onclick = () => vueQcm(m, essai);
+}
+
+/* QCM : l'ordre des réponses est mélangé à chaque essai, la copie est corrigée par Firebase. */
+const melanger = a => { const t = [...a]; for (let i = t.length - 1; i > 0; i--){ const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1); [t[i], t[j]] = [t[j], t[i]]; } return t; };
+function vueQcm(m, essai){
+  const ordres = m.questions.map(q => melanger(q.choix.map((_, k) => k)));
+  $app.innerHTML = enteteStag() + `
+  <main>
+    <div class="entete-fiche"><h2>QCM · ${esc(m.titre)}</h2><div class="esp"></div><span class="sous">Essai ${essai + 1}/${m.essaisMax || 3} · ${m.seuil}/${m.questions.length} pour réussir</span></div>
+    <form id="f-qcm">
+      ${m.questions.map((q, i) => `<div class="question"><div class="q">${i + 1}. ${esc(q.q)}</div>
+        ${ordres[i].map(k => `<label><input type="radio" name="q${i}" value="${k}"> ${esc(q.choix[k])}</label>`).join("")}</div>`).join("")}
+      <div id="msg"></div>
+      <div class="actions" style="justify-content:flex-start"><button class="btn" type="submit">Envoyer ma copie</button><button class="btn sec" type="button" id="b-abandon">Abandonner (l'essai n'est pas compté)</button></div>
+    </form>
+  </main>`;
+  window.scrollTo(0, 0);
+  const f = document.getElementById("f-qcm"), msg = document.getElementById("msg");
+  document.getElementById("b-abandon").onclick = vueEspaceStagiaire;
+  f.onsubmit = async ev => {
+    ev.preventDefault();
+    const reponses = m.questions.map((_, i) => { const r = f.querySelector(`input[name=q${i}]:checked`); return r ? Number(r.value) : -1; });
+    const vides = reponses.filter(r => r < 0).length;
+    const btn = f.querySelector("button[type=submit]");
+    if (vides && !btn.dataset.ok){ btn.dataset.ok = "1"; btn.textContent = `${vides} question${vides > 1 ? "s" : ""} sans réponse — envoyer quand même ?`; return; }
+    if (!vides && !btn.dataset.ok){ btn.dataset.ok = "1"; btn.textContent = "Confirmer l'envoi (définitif)"; return; }
+    btn.disabled = true; btn.textContent = "Correction…";
+    const { id, code } = stag.session;
+    try {
+      const r = await B.envoyerCopie({ recrue:id, code, module:m.id, essai, reponses, total:m.questions.length }, m.seuil);
+      const reste = (m.essaisMax || 3) - essai - 1;
+      $app.innerHTML = enteteStag() + `
+      <main><div class="carte" style="max-width:520px;margin:30px auto;text-align:center">
+        <div class="sous">${esc(m.titre)} · essai ${essai + 1}</div>
+        <div class="score" style="color:${r.reussi ? "var(--vert)" : "var(--rouge,#c1121f)"}">${r.score}/${m.questions.length}</div>
+        <h3 style="margin:0">${r.reussi ? "QCM réussi ✓" : "QCM non validé"}</h3>
+        <p class="sous">${r.reussi ? "Ton formateur voit ton résultat. La suite se passe en jeu !" : reste > 0 ? `Relis le cours et retente ta chance : il te reste ${reste} essai${reste > 1 ? "s" : ""}.` : "Tu n'as plus d'essai : contacte un formateur."}</p>
+        <button class="btn" id="b-ok">Retour à mon espace</button>
+      </div></main>`;
+      document.getElementById("b-ok").onclick = vueEspaceStagiaire;
+    } catch (e) { msg.innerHTML = `<div class="erreur">${esc(e.message)}</div>`; btn.disabled = false; btn.textContent = "Envoyer ma copie"; delete btn.dataset.ok; }
   };
 }
 

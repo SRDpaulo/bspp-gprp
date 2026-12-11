@@ -176,6 +176,13 @@
   .module-ligne{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid #f0f1f4}
   .module-ligne:last-child{border-bottom:0}
   .module-ligne .t{flex:1}
+  .visu{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;border-radius:10px;background:#fff;border:1px solid var(--bord);box-shadow:0 2px 10px rgba(15,41,61,.08)}
+  .notes{margin-top:14px;background:#fff;border:1px solid var(--bord);border-radius:10px;padding:16px 20px;font-size:15px;line-height:1.6;white-space:pre-line}
+  .notes b{display:block;font-size:12px;letter-spacing:1px;text-transform:uppercase;color:var(--gris,#667);margin-bottom:6px}
+  .nav-cours{display:flex;align-items:center;gap:10px;margin-top:14px}
+  .visu:fullscreen{width:100vw;height:auto;max-height:100vh;aspect-ratio:16/9;margin:auto;border:0;border-radius:0}
+  .visu:fullscreen::backdrop{background:#0F293D}
+  .bouton-plein-ecran{position:absolute;right:8px;bottom:8px;z-index:2;background:rgba(15,41,61,.75);color:#fff;border:0;border-radius:6px;padding:5px 10px;font:600 12px system-ui;cursor:pointer}
 </style>
 </head>
 <body>
@@ -1112,7 +1119,8 @@ function vueEditeurModule(msg = ""){
         ${m.diapos.map((d, i) => `<div class="question"><div class="barre" style="margin:0 0 8px"><b>Diapositive ${i + 1}</b><div class="esp"></div>
             ${i ? `<button class="lien" data-dmonte="${i}">↑</button>` : ""}<button class="lien" data-dsuppr="${i}">✕ Retirer</button></div>
           <input data-d="${i}.titre" value="${esc(d.titre)}" placeholder="Titre de la diapositive">
-          <textarea data-d="${i}.texte" rows="5" placeholder="Contenu (retours à la ligne conservés)" style="width:100%;margin-top:6px">${esc(d.texte)}</textarea></div>`).join("")}
+          ${d.html ? `<div class="visu" data-apercu="${i}" style="margin-top:8px;max-width:480px"></div>` : ""}
+          <textarea data-d="${i}.texte" rows="5" placeholder="${d.html ? "Explications affichées sous la diapo (facultatif)" : "Contenu (retours à la ligne conservés)"}" style="width:100%;margin-top:6px">${esc(d.texte)}</textarea></div>`).join("")}
         <button class="btn sec" id="b-add-d">+ Diapositive</button>
       </div>
       <div class="carte sec plein">
@@ -1139,6 +1147,7 @@ function vueEditeurModule(msg = ""){
     </div>
   </main>`;
   brancherEntete();
+  $app.querySelectorAll("[data-apercu]").forEach(el => afficherDiapoVisuelle(el, m, m.diapos[Number(el.dataset.apercu)]));
   const lireForm = () => {
     $app.querySelectorAll("[data-m]").forEach(el => { const k = el.dataset.m; m[k] = k === "actif" ? el.value === "1" : ["ordre","seuil","essaisMax"].includes(k) ? Number(el.value) : el.value; });
     $app.querySelectorAll("[data-d]").forEach(el => { const [i, k] = el.dataset.d.split("."); m.diapos[i][k] = el.value; });
@@ -1161,7 +1170,8 @@ function vueEditeurModule(msg = ""){
       const j = JSON.parse(document.getElementById("import").value);
       if (!Array.isArray(j.questions) || !Array.isArray(j.diapos)) throw new Error("Il manque « diapos » ou « questions ».");
       Object.assign(m, { titre:j.titre ?? m.titre, description:j.description ?? m.description, seuil:j.seuil ?? Math.ceil(j.questions.length * 0.8),
-        essaisMax:j.essaisMax ?? m.essaisMax, ordre:j.ordre ?? m.ordre, diapos:j.diapos.map(d => ({ titre:String(d.titre || ""), texte:String(d.texte || "") })),
+        essaisMax:j.essaisMax ?? m.essaisMax, ordre:j.ordre ?? m.ordre, css:String(j.css || ""), polices:(j.polices || []).map(String),
+        diapos:j.diapos.map(d => ({ titre:String(d.titre || ""), texte:String(d.texte || ""), ...(d.html ? { html:String(d.html) } : {}) })),
         questions:j.questions.map(q => ({ q:String(q.q || ""), choix:(q.choix || []).map(String) })) });
       edition.rep = j.questions.map(q => Number(q.bonne) || 0);
       edition.importMsg = `<div class="ok">Module importé : vérifie puis enregistre.</div>`;
@@ -1490,22 +1500,70 @@ async function chargerModulesStagiaire(){
 }
 
 /* Cours en diapositives (essai = null : relecture seule, sans QCM) */
+/* ---------- Diapositives « visuelles » (importées d'un diaporama) ----------
+   Une diapo peut porter le HTML d'origine (1920×1080) : on l'affiche à l'échelle dans un
+   Shadow DOM, avec la feuille de style du module, après avoir retiré tout ce qui est actif. */
+function nettoyerHtml(html){
+  const t = document.createElement("template"); t.innerHTML = String(html || "");
+  t.content.querySelectorAll("script,iframe,object,embed,link,meta,style,form,input,button,textarea,select,aside").forEach(e => e.remove());
+  t.content.querySelectorAll("*").forEach(e => [...e.attributes].forEach(a => {
+    const n = a.name.toLowerCase(), v = a.value.trim().toLowerCase();
+    if (n.startsWith("on") || ((n === "href" || n === "src" || n === "xlink:href") && (v.startsWith("javascript:") || v.startsWith("data:text")))) e.removeAttribute(a.name);
+  }));
+  return t.innerHTML;
+}
+function chargerPolices(m){
+  (m.polices || []).forEach(h => {
+    if (!/^https:\/\/fonts\.googleapis\.com\/css2\?/.test(h) || document.querySelector(`link[data-police="${CSS.escape(h)}"]`)) return;
+    const l = document.createElement("link"); l.rel = "stylesheet"; l.href = h; l.dataset.police = h; document.head.appendChild(l);
+  });
+}
+function afficherDiapoVisuelle(hote, m, d){
+  chargerPolices(m);
+  const ombre = hote.shadowRoot || hote.attachShadow({ mode:"open" });
+  const css = String(m.css || "").replace(/:root\b/g, ":host").replace(/@import[^;]*;/g, "");
+  ombre.innerHTML = `<style>:host{display:block}
+    .scene{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0}
+    section{position:relative;width:1920px;height:1080px;box-sizing:border-box;overflow:hidden;margin:0}
+    ${css}</style><div class="scene">${nettoyerHtml(d.html)}</div>`;
+  const scene = ombre.querySelector(".scene");
+  const ajuster = () => { scene.style.transform = `scale(${hote.clientWidth / 1920})`; };
+  ajuster();
+  if (window.ResizeObserver){ const ro = new ResizeObserver(ajuster); ro.observe(hote); }
+}
+
 function vueCours(m, essai, i = 0){
   const d = m.diapos[i], n = m.diapos.length, fin = i === n - 1;
   $app.innerHTML = enteteStag() + `
   <main>
     <div class="entete-fiche"><button class="btn sec petit" id="b-quitter">← Mon espace</button><h2>${esc(m.titre)}</h2><div class="esp"></div><span class="sous">Cours · ${i + 1}/${n}</span></div>
-    <div class="diapo">
+    ${d.html ? `<div class="visu" id="visu" role="img" aria-label="${esc(d.titre)}"></div>
+    ${d.texte ? `<div class="notes"><b>Explications</b>${esc(d.texte)}</div>` : ""}
+    <div class="nav-cours">` : `<div class="diapo">
       <h3>${esc(d.titre)}</h3>
       <div class="corps">${esc(d.texte)}</div>
-      <div class="pied">
+      <div class="pied">`}
         <button class="btn sec" id="b-prec" ${i === 0 ? "disabled" : ""}>← Précédent</button>
         <div class="esp"></div><div class="points">${m.diapos.map((_, k) => `<i class="${k <= i ? "on" : ""}"></i>`).join("")}</div><div class="esp"></div>
         ${fin ? (essai === null ? `<button class="btn sec" id="b-fin">Terminer</button>` : `<button class="btn" id="b-qcm">Passer le QCM →</button>`) : `<button class="btn" id="b-suiv">Suivant →</button>`}
       </div>
-    </div>
+    ${d.html ? "" : "</div>"}
   </main>`;
   window.scrollTo(0, 0);
+  if (d.html){
+    const v = document.getElementById("visu");
+    afficherDiapoVisuelle(v, m, d);
+    if (v.requestFullscreen){
+      const b = document.createElement("button"); b.className = "bouton-plein-ecran"; b.textContent = "⛶ Plein écran";
+      b.onclick = () => document.fullscreenElement ? document.exitFullscreen() : v.requestFullscreen().catch(() => {});
+      v.appendChild(b);
+    }
+  }
+  document.onkeydown = e => {
+    if (!document.getElementById("visu") && !document.querySelector(".diapo")) { document.onkeydown = null; return; }
+    if (e.key === "ArrowRight" && document.getElementById("b-suiv")) document.getElementById("b-suiv").click();
+    if (e.key === "ArrowLeft" && document.getElementById("b-prec") && !document.getElementById("b-prec").disabled) document.getElementById("b-prec").click();
+  };
   document.getElementById("b-quitter").onclick = vueEspaceStagiaire;
   const g = id => document.getElementById(id);
   if (g("b-prec")) g("b-prec").onclick = () => vueCours(m, essai, i - 1);
@@ -1561,8 +1619,8 @@ function vueQcm(m, essai){
   try {
     B = FIREBASE_CONFIG ? await backendFirebase(FIREBASE_CONFIG) : backendDemo();
     window.addEventListener("hashchange", async () => {
-      if (location.hash === "#stagiaires") return vueStagiaires();
       document.querySelectorAll(".voile").forEach(v => v.remove());
+      if (location.hash === "#stagiaires") return vueStagiaires();
       moi = moi || await B.courant(); moi ? await accueil() : vueConnexion();
     });
     if (location.hash === "#stagiaires") return vueStagiaires();
